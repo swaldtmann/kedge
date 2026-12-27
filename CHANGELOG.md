@@ -9,6 +9,8 @@ Identifiers such as CW-W-123 refer to the maintainer's internal tracker.
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-27
+
 ### Fixed
 - Volumes are resolved by the exact name from the compose config
   (`.volumes.<key>.name`) instead of the first Docker volume ending in the
