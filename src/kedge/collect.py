@@ -11,6 +11,7 @@ from pathlib import Path
 
 from kedge import __version__, log
 from kedge.discovery import (
+    compose_volume_name,
     discover_bind_mounts,
     discover_volumes,
     is_excluded_mount,
@@ -52,9 +53,10 @@ def collect_volumes(config: dict, vol_map_dir: Path, exclude_volumes: list[str])
             log.info(f"Skipping excluded volume: {vol_name}")
             continue
 
-        real_vol = resolve_volume_name(vol_name)
+        expected = compose_volume_name(config, vol_name)
+        real_vol = resolve_volume_name(expected)
         if not real_vol:
-            log.warn(f"Volume '{vol_name}' not found in Docker — skipping")
+            log.warn(f"Volume '{vol_name}' (expected Docker volume '{expected}') not found in Docker — skipping")
             continue
 
         vol_path = resolve_volume_path(real_vol)
@@ -171,7 +173,7 @@ def write_metadata(
     vol_map: dict[str, str] = {}
     vol_paths: dict[str, str] = {}
     for vol_name in discover_volumes(config):
-        real_vol = resolve_volume_name(vol_name)
+        real_vol = resolve_volume_name(compose_volume_name(config, vol_name))
         if real_vol:
             vol_map[vol_name] = real_vol
             vol_path = resolve_volume_path(real_vol)

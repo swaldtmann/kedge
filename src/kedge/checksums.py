@@ -19,7 +19,13 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from kedge.discovery import discover_volumes, is_excluded_volume, resolve_volume_name, resolve_volume_path
+from kedge.discovery import (
+    compose_volume_name,
+    discover_volumes,
+    is_excluded_volume,
+    resolve_volume_name,
+    resolve_volume_path,
+)
 
 
 def _file_sha256(path: Path) -> str:
@@ -61,7 +67,7 @@ def compute_backup_checksums(config: dict, vol_map_dir: Path, exclude_volumes: l
     for vol_name in discover_volumes(config):
         if is_excluded_volume(vol_name, exclude_volumes):
             continue
-        real_vol = resolve_volume_name(vol_name)
+        real_vol = resolve_volume_name(compose_volume_name(config, vol_name))
         if not real_vol:
             continue
         vol_path = resolve_volume_path(real_vol)

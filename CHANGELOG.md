@@ -9,6 +9,22 @@ Identifiers such as CW-W-123 refer to the maintainer's internal tracker.
 
 ## [Unreleased]
 
+### Fixed
+- Volumes are resolved by the exact name from the compose config
+  (`.volumes.<key>.name`) instead of the first Docker volume ending in the
+  same key. On hosts with several stacks the old lookup could back up another
+  stack's volume (e.g. `drayve_authentik_pg_data` for `pg_data` of stack
+  `zammad`). Check `volume_mapping` in `meta.json` of existing snapshots. If
+  the exact volume does not exist, it is skipped with a warning that names the
+  key and the expected volume.
+- `backup.sh`: a volume missing in Docker no longer aborts the backup without
+  a message; it is skipped with a warning, as `kedge backup` already did.
+- `kedge restore` / `restore.sh`: if a snapshot recorded a volume that the
+  stack in the restore target does not use, an existing volume of that name is
+  not overwritten (also not with `--force-live`); if it does not exist, the
+  restore warns. `--verify` still reads such snapshots. If compose cannot
+  confirm the name, an existing volume is only overwritten with `--force-live`.
+
 ## [0.6.3] - 2026-10-28
 
 ### Added

@@ -19,7 +19,7 @@ import click
 from kedge import log, restic
 from kedge.checksums import verify_restore_checksums
 from kedge.config import Config
-from kedge.discovery import compose_config, detect_db_type, discover_services
+from kedge.discovery import compose_config, compose_volume_name, detect_db_type, discover_services
 from kedge.engines import ENGINES
 from kedge.errors import KedgeError
 from kedge.prereqs import detect_compose_cmd
@@ -214,6 +214,42 @@ def _volume_mountpoint(vol_name: str) -> Path:
     return Path(result.stdout.strip())
 
 
+def _guard_foreign_volumes(meta: dict, compose_cmd: list[str], restore_target: Path, force_live: bool) -> None:
+    """Snapshots taken before volume names were resolved exactly can record
+    another stack's volume. Compare the recorded names with what Compose uses
+    in the restore target, before anything outside of it is written."""
+    vol_mapping: dict[str, str] = {k: v for k, v in (meta.get("volume_mapping") or {}).items() if v}
+    if not vol_mapping:
+        return
+    config = compose_config(restore_target, compose_cmd)
+    for vol_name, recorded in vol_mapping.items():
+        expected = compose_volume_name(config, vol_name)
+        if recorded == expected:
+            continue
+        exists = _volume_exists(recorded)
+        if expected and exists:
+            # Not overridable by --force-live: that flag is about this stack's
+            # own running volumes, not about another stack's data.
+            raise KedgeError(
+                f"Snapshot recorded Docker volume '{recorded}' for '{vol_name}', but the stack in "
+                f"{restore_target} uses '{expected}'. '{recorded}' exists and may belong to another "
+                f"stack — refusing to overwrite it. Use --verify to restore the snapshot into "
+                f"isolated *_restoretest volumes and copy the data by hand."
+            )
+        if expected:
+            log.warn(
+                f"Snapshot recorded Docker volume '{recorded}' for '{vol_name}', but the stack in "
+                f"{restore_target} uses '{expected}' — the restored volume will not be used by it, "
+                f"and its data may come from another stack"
+            )
+        elif exists and not force_live:
+            raise KedgeError(
+                f"Volume '{recorded}' already exists and compose in {restore_target} does not confirm "
+                f"that '{vol_name}' uses it. Refusing to overwrite live data. Re-run with --force-live "
+                f"if this is really intended."
+            )
+
+
 def _restore_volumes(
     staging_dir: Path, backup_root: Path, meta: dict, restore_target: Path,
     verify_only: bool, force_live: bool,
@@ -348,6 +384,9 @@ def cmd_restore(
 
         log.info("--- Phase 2: Restore stack files ---")
         _restore_stack_files(backup_root, restore_target)
+
+        if not verify_only:
+            _guard_foreign_volumes(meta, compose_cmd, restore_target, force_live)
 
         log.info("--- Phase 3: Restore external bind mounts ---")
         _restore_external_mounts(staging_dir, backup_root, meta, verify_only, force_live)

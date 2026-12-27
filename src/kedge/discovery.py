@@ -7,7 +7,6 @@ instead of piping through jq.
 
 from __future__ import annotations
 
-import re
 import subprocess
 from pathlib import Path
 
@@ -134,8 +133,15 @@ def is_excluded_mount(mount: str, excludes: list[str]) -> bool:
     return any(mount == excl or mount.startswith(excl + "/") for excl in excludes)
 
 
-def resolve_volume_name(pattern: str) -> str:
-    """backup.sh:333-336 — `docker volume ls` filtered by a `(^|[-_])pattern$` regex."""
+def compose_volume_name(config: dict, vol: str) -> str:
+    """The Docker volume name Compose uses for volume key `vol` — covers the
+    project prefix, a custom `name:` and `external`. "" if the config has none."""
+    return ((config.get("volumes") or {}).get(vol) or {}).get("name") or ""
+
+
+def resolve_volume_name(name: str) -> str:
+    """`name` if `docker volume ls` lists exactly that volume, else "". No
+    suffix matching: another stack's volume may end in the same key."""
     result = subprocess.run(
         ["docker", "volume", "ls", "--format", "{{.Name}}"],
         capture_output=True,
@@ -144,11 +150,7 @@ def resolve_volume_name(pattern: str) -> str:
     )
     if result.returncode != 0:
         return ""
-    regex = re.compile(rf"(^|[-_]){re.escape(pattern)}$")
-    for line in result.stdout.splitlines():
-        if regex.search(line):
-            return line
-    return ""
+    return name if name and name in result.stdout.splitlines() else ""
 
 
 def resolve_volume_path(vol_name: str) -> str:
@@ -186,10 +188,12 @@ def build_discover_report(stack_dir: Path, compose_config_dict: dict, exclude_vo
 
     volumes = []
     for vol in discover_volumes(compose_config_dict):
-        real = resolve_volume_name(vol)
+        expected = compose_volume_name(compose_config_dict, vol)
+        real = resolve_volume_name(expected)
         entry = {
             "name": vol,
             "excluded": is_excluded_volume(vol, exclude_volumes),
+            "expected": expected or None,
             "resolved": real or None,
             "path": None,
             "mode": None,
@@ -255,7 +259,7 @@ def format_discover_report(report: dict) -> str:
     for vol in report["volumes"]:
         excl = " [EXCLUDED]" if vol["excluded"] else ""
         if not vol["resolved"]:
-            info = "NOT FOUND"
+            info = f"NOT FOUND (expected {vol['expected']})" if vol["expected"] else "NOT FOUND"
         elif vol["mode"] == "direct":
             info = f"{vol['resolved']} ({vol['path']}) [direct]"
         else:

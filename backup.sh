@@ -330,10 +330,21 @@ check_hot_safety() {
     [[ $unsafe -eq 0 ]]
 }
 
-# Get actual Docker volume name (compose may prefix with project name)
+# Docker volume name Compose uses for a volume key — covers the project prefix,
+# a custom `name:` and `external`. Empty if the config has none.
+compose_volume_name() {
+    local config="$1" vol="$2"
+    echo "$config" | jq -r --arg v "$vol" '.volumes[$v].name // empty' 2>/dev/null || true
+}
+
+# Print the name if exactly that Docker volume exists, else nothing. No suffix
+# matching: another stack's volume may end in the same key.
 resolve_volume_name() {
-    local pattern="$1"
-    docker volume ls --format '{{.Name}}' | grep -E "(^|[-_])${pattern}$" | head -1
+    local name="$1" existing
+    existing="$(docker volume ls --format '{{.Name}}')" || return 1
+    if [[ -n "$name" ]] && grep -qxF -- "$name" <<< "$existing"; then
+        echo "$name"
+    fi
 }
 
 # Get the host mountpoint for a Docker volume
@@ -529,10 +540,11 @@ collect_volumes() {
         fi
 
         # Resolve actual Docker volume name
-        local real_vol
-        real_vol="$(resolve_volume_name "$vol_name")"
+        local expected real_vol
+        expected="$(compose_volume_name "$config" "$vol_name")"
+        real_vol="$(resolve_volume_name "$expected")"
         if [[ -z "$real_vol" ]]; then
-            warn "Volume '$vol_name' not found in Docker — skipping"
+            warn "Volume '$vol_name' (expected Docker volume '$expected') not found in Docker — skipping"
             continue
         fi
 
@@ -674,7 +686,7 @@ write_metadata() {
     while IFS= read -r vol_name; do
         if [[ -z "$vol_name" ]]; then continue; fi
         local real_vol
-        real_vol="$(resolve_volume_name "$vol_name")"
+        real_vol="$(resolve_volume_name "$(compose_volume_name "$config" "$vol_name")")"
         if [[ -n "$real_vol" ]]; then
             vol_map="$(echo "$vol_map" | jq --arg k "$vol_name" --arg v "$real_vol" '. + {($k): $v}')"
             local vol_path
@@ -813,11 +825,12 @@ cmd_discover() {
     echo ""
     echo "--- Named Volumes ---"
     while IFS= read -r vol; do
-        local real
-        real="$(resolve_volume_name "$vol")"
+        local expected real
+        expected="$(compose_volume_name "$config" "$vol")"
+        real="$(resolve_volume_name "$expected")"
         local excl=""
         if is_excluded_volume "$vol"; then excl=" [EXCLUDED]"; fi
-        local vol_info="${real:-NOT FOUND}"
+        local vol_info="NOT FOUND${expected:+ (expected $expected)}"
         if [[ -n "$real" ]]; then
             local vpath
             vpath="$(resolve_volume_path "$real")"

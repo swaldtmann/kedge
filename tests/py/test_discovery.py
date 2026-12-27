@@ -159,14 +159,15 @@ def test_compose_config_command_not_found(monkeypatch, tmp_path):
 
 # --- resolve_volume_name / path (subprocess boundary) ---------------------
 
-def test_resolve_volume_name_matches_suffix(monkeypatch):
+def test_resolve_volume_name_exact_match(monkeypatch):
     def fake_run(cmd, capture_output, text, check):
         return subprocess.CompletedProcess(
             cmd, 0, stdout="mystack_zeta_data\nother_volume\n", stderr=""
         )
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    assert resolve_volume_name("zeta_data") == "mystack_zeta_data"
+    assert resolve_volume_name("mystack_zeta_data") == "mystack_zeta_data"
+    assert resolve_volume_name("zeta_data") == ""
 
 
 def test_resolve_volume_name_no_match(monkeypatch):

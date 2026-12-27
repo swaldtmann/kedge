@@ -17,7 +17,7 @@ volumes:
   grafana_data:   # ← discovered
 ```
 
-Docker Compose prefixes volume names with the project name (e.g., `myproject_pg_data`). The script resolves this automatically via `docker volume ls`.
+Docker Compose prefixes volume names with the project name (e.g., `myproject_pg_data`). The script takes the exact name from the compose config (`.volumes.<key>.name`, including custom `name:` and `external` volumes). If no Docker volume with exactly that name exists, the volume is skipped with a warning; a similarly named volume of another stack is never used.
 
 ### Bind Mounts
 
