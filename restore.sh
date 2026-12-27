@@ -259,6 +259,33 @@ cmd_list() {
     restic snapshots "${RESTIC_LOCK_ARGS[@]}" --tag "kedge"
 }
 
+# usage: guard_foreign_volumes <meta.json> <force_live>
+# Snapshots taken before volume names were resolved exactly can record another
+# stack's volume. Compare the recorded names with what Compose uses in the
+# restore target, before anything outside of it is written.
+guard_foreign_volumes() {
+    local meta="$1" force_live="$2" mapping config vol_name recorded expected exists
+    mapping="$(jq -r '.volume_mapping // {} | to_entries[] | select(.value) | "\(.key)\t\(.value)"' "$meta")"
+    [[ -n "$mapping" ]] || return 0
+    config="$(cd "$RESTORE_TARGET" && $COMPOSE_CMD config --format json 2>/dev/null || true)"
+
+    while IFS=$'\t' read -r vol_name recorded; do
+        expected="$(echo "$config" | jq -r --arg v "$vol_name" '.volumes[$v].name // empty' 2>/dev/null || true)"
+        [[ "$recorded" != "$expected" ]] || continue
+        exists=false
+        if docker volume inspect "$recorded" >/dev/null 2>&1; then exists=true; fi
+        if [[ -n "$expected" ]] && $exists; then
+            # Not overridable by --force-live: that flag is about this stack's
+            # own running volumes, not about another stack's data.
+            die "Snapshot recorded Docker volume '$recorded' for '$vol_name', but the stack in $RESTORE_TARGET uses '$expected'. '$recorded' exists and may belong to another stack — refusing to overwrite it. Use --verify to restore the snapshot into isolated *_restoretest volumes and copy the data by hand."
+        elif [[ -n "$expected" ]]; then
+            warn "Snapshot recorded Docker volume '$recorded' for '$vol_name', but the stack in $RESTORE_TARGET uses '$expected' — the restored volume will not be used by it, and its data may come from another stack"
+        elif $exists && ! $force_live; then
+            die "Volume '$recorded' already exists and compose in $RESTORE_TARGET does not confirm that '$vol_name' uses it. Refusing to overwrite live data. Re-run with --force-live if this is really intended."
+        fi
+    done <<< "$mapping"
+}
+
 cmd_restore() {
     check_prereqs
 
@@ -340,6 +367,10 @@ cmd_restore() {
             ok "  Restored: $f"
         fi
     done
+
+    if ! $verify_only; then
+        guard_foreign_volumes "$backup_root/meta.json" "$force_live"
+    fi
 
     # Phase 3: External bind mounts
     info "--- Phase 3: Restore external bind mounts ---"
